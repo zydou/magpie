@@ -1,0 +1,34 @@
+# zydou/magpie
+
+This repo holds only the patches this deployment applies to [yetone/magpie](https://github.com/yetone/magpie), the script that applies and tests them, and the CI that publishes the result as a container image. Upstream's code is a build input, checked out fresh every run.
+
+## Layout
+
+```text
+patch.sh                     applies every patch, then runs vet + the full suite
+route-events-verbose/        diff.patch + README.md
+skip-claude-agent-summary/   diff.patch + README.md
+redact-aliases/              diff.patch + README.md
+.github/workflows/daily.yml  daily build (below)
+```
+
+Each patch directory's README says what its patch does, which upstream files it touches, and where it came from. `patch.sh`'s header is the index.
+
+## Daily build
+
+`.github/workflows/daily.yml` (cron 08:00 UTC, plus manual dispatch):
+
+1. Check out yetone/magpie at its latest `main` into `upstream/`.
+2. Run `patch.sh` inside it: apply the three patches in order (`git apply --check` first — a drifted patch fails the run naming the upstream files it touched), then `go vet` and the full test suite (`-tags nogui,grpcnotrace`; gateway 45m timeout, the rest 30m). A red publishes nothing.
+3. Smoke-test the Docker image (starts, answers `/v1/models`, passes `magpie healthcheck`).
+4. Publish `ghcr.io/zydou/magpie:latest` (linux/amd64, built from upstream's Dockerfile; `VERSION` is the upstream SHA, and image labels record both the upstream SHA and this repo's SHA). No releases are published.
+
+Upstream moves fast, so there is no skip/dedup logic: every run re-tests and rebuilds. Pushing any commit here also just queues the next scheduled run — dispatch the workflow by hand to build immediately.
+
+## Updating a patch after upstream drift
+
+When a run fails with "`<topic>/diff.patch` does not apply":
+
+1. In a scratch magpie checkout at latest upstream, replay the patches in `patch.sh`'s order by hand. On the drifted one, `git apply --reject`, fix the `.rej` files by hand, delete the `.rej`s, and continue with the next patch.
+2. Make one scratch commit per topic as you go. Then regenerate each changed topic's diff against its parent commit: `git diff <parent> <commit> > <topic>/diff.patch` (in this repo).
+3. In a fresh upstream checkout, re-run `bash ../patch.sh` end to end and confirm it applies cleanly and the suite passes. Only then commit the new `diff.patch` here.
