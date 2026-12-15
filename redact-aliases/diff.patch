@@ -1,8 +1,8 @@
 diff --git a/internal/gui/settings_keep_test.go b/internal/gui/settings_keep_test.go
-index 2bdf008..38246a3 100644
+index b9b57a3..f7aafef 100644
 --- a/internal/gui/settings_keep_test.go
 +++ b/internal/gui/settings_keep_test.go
-@@ -160,6 +160,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
+@@ -164,6 +164,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
  		ModelEffortDeciders:     map[string]string{"p/m": "ts/jev-latest"},
  		ModelFastOffered:        map[string]bool{"p/m": true},
  		RedactRules:             []redact.Rule{{Kind: "prefix", Prefix: "oc_sk_"}},
@@ -480,7 +480,7 @@ index 0000000..fed5cd1
 +	}
 +}
 diff --git a/internal/redact/redact.go b/internal/redact/redact.go
-index 72af5ce..43ff85a 100644
+index b5d5483..588b1e9 100644
 --- a/internal/redact/redact.go
 +++ b/internal/redact/redact.go
 @@ -53,7 +53,11 @@ type Options struct {
@@ -496,7 +496,7 @@ index 72af5ce..43ff85a 100644
  	// Kinds turns each of the Categories of personal data on or off by its
  	// id, where the user chose; one not in it is as its Category.On says.
  	// None of them is masked while Personal is off.
-@@ -937,9 +941,9 @@ func makeRoom() {
+@@ -939,9 +943,9 @@ func makeRoom() {
  // its form (Shape).
  func (o Options) put() func(kind, v string) string {
  	if o.Shape {
@@ -508,7 +508,7 @@ index 72af5ce..43ff85a 100644
  }
  
  // ---- masking --------------------------------------------------------------------
-@@ -1212,6 +1216,11 @@ func Preview(s string, o Options) string {
+@@ -1214,6 +1218,11 @@ func Preview(s string, o Options) string {
  	}
  	tagOrShape := put
  	put = func(kind, v string) string {
@@ -521,10 +521,10 @@ index 72af5ce..43ff85a 100644
  			return standInOf(v) // a user name's made-up name (shape.go)
  		}
 diff --git a/internal/settings/settings.go b/internal/settings/settings.go
-index 385be5b..d3d2ad7 100644
+index bac5dc2..350dbf1 100644
 --- a/internal/settings/settings.go
 +++ b/internal/settings/settings.go
-@@ -360,8 +360,14 @@ type Settings struct {
+@@ -373,8 +373,14 @@ type Settings struct {
  	RedactWordsAnyCase bool `json:"redactWordsAnyCase,omitempty"`
  	// RedactWordsWhole matches RedactWords only as whole words (acmilan_
  	// on Discord); off, the default, a word is found inside longer ones too.
@@ -541,7 +541,7 @@ index 385be5b..d3d2ad7 100644
  	// RedactImagesOff sends the images a request carries as written:
  	// on, the default, the text masking finds in each is covered on this
  	// computer (internal/imgmask; rigentei on X). RedactImagesStrict holds
-@@ -3687,6 +3693,11 @@ func saveOwn(s Settings, recording, reads bool) error {
+@@ -3800,6 +3806,11 @@ func saveOwn(s Settings, recording, reads bool) error {
  		return err
  	}
  	s.RedactRules = rules
@@ -554,10 +554,10 @@ index 385be5b..d3d2ad7 100644
  		return err
  	}
 diff --git a/internal/settingsapi/settingsapi.go b/internal/settingsapi/settingsapi.go
-index aeb8621..868a991 100644
+index b6bf413..1a90494 100644
 --- a/internal/settingsapi/settingsapi.go
 +++ b/internal/settingsapi/settingsapi.go
-@@ -220,6 +220,12 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
+@@ -236,6 +236,12 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
  	if _, sent := fields["updateChannel"]; !sent {
  		in.UpdateChannel = cur.UpdateChannel
  	}
@@ -570,8 +570,8 @@ index aeb8621..868a991 100644
  	// nor whether the masked words match in any case
  	if _, sent := fields["redactWordsAnyCase"]; !sent {
  		in.RedactWordsAnyCase = cur.RedactWordsAnyCase
-@@ -438,6 +444,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
- 	in.ClaudeRunsMost = cur.ClaudeRunsMost             // magpie claude-code runs, or settings.json (#2956)
+@@ -471,6 +477,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
+ 	in.ClaudeCodeNoDownload = cur.ClaudeCodeNoDownload // set on its own (claude-code-download)
  	in.GatewayConversations = cur.GatewayConversations // Sessions' explicit recording consent
  	in.RedactRules = cur.RedactRules                   // the masking rules, set on their own
 +	in.RedactAliases = cur.RedactAliases               // a masked word's stand-in, in settings.json only (local addition, cli-tools/magpie)

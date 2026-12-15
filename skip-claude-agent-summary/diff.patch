@@ -16,10 +16,10 @@ index 8885cea..b5fa1c8 100644
  	seat := Weighed{ID: "magpie", Provider: "magpie", Name: "magpie", Who: who, Kind: "provider", Model: model}
  	by := callerOf(r) // as it is recorded: another magpie's agent by its own name
 diff --git a/internal/gateway/gateway.go b/internal/gateway/gateway.go
-index c74af0d..88a0af4 100644
+index a616dc5..959dc01 100644
 --- a/internal/gateway/gateway.go
 +++ b/internal/gateway/gateway.go
-@@ -3278,6 +3278,14 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
+@@ -3331,6 +3331,14 @@ func (s *Server) handle(from provider.Protocol) http.HandlerFunc {
  				}
  			}
  		}
@@ -35,11 +35,11 @@ index c74af0d..88a0af4 100644
  		// answers above isn't the agent's request
  		s.serveAgent(w, withAsSent(r, asSent), from, body)
 diff --git a/internal/gateway/observe.go b/internal/gateway/observe.go
-index c602b87..32ac701 100644
+index 9849d4a..1b7ff29 100644
 --- a/internal/gateway/observe.go
 +++ b/internal/gateway/observe.go
-@@ -120,6 +120,26 @@ func agentSummaryAsk(body []byte) bool {
- 	return strings.HasPrefix(ask, "Describe your ") && strings.Contains(ask, " in 3-5 words")
+@@ -107,6 +107,26 @@ func agentSummaryAsk(body []byte) bool {
+ 	return err == nil && agentSummaryReq(req)
  }
  
 +// agentSummarySkippedText is what Claude Code shows as a sub-agent's
