@@ -1,5 +1,5 @@
 diff --git a/internal/gateway/route_events.go b/internal/gateway/route_events.go
-index 6245a3b..114e190 100644
+index 729141f..78152b4 100644
 --- a/internal/gateway/route_events.go
 +++ b/internal/gateway/route_events.go
 @@ -64,6 +64,50 @@ type routeActivity struct {
@@ -107,7 +107,7 @@ index 6245a3b..114e190 100644
  	}
  	return a
  }
-@@ -279,6 +348,20 @@ func (s *Server) routeEvents(w http.ResponseWriter, r *http.Request) {
+@@ -268,6 +337,20 @@ func (s *Server) routeEvents(w http.ResponseWriter, r *http.Request) {
  	t := &s.trace
  	beat := time.NewTicker(routeEventsBeat)
  	defer beat.Stop()
@@ -125,25 +125,25 @@ index 6245a3b..114e190 100644
 +		delete(t.progress, progress)
 +		t.mu.Unlock()
 +	}()
- 	rc := http.NewResponseController(w)
- 	defer rc.SetWriteDeadline(time.Time{})
- 	started := false
-@@ -345,6 +428,15 @@ func (s *Server) routeEvents(w http.ResponseWriter, r *http.Request) {
+ 	out := newEventsOut(w)
+ 	defer out.end()
+ 	for {
+@@ -311,6 +394,15 @@ func (s *Server) routeEvents(w http.ResponseWriter, r *http.Request) {
  			return
  		case <-s.streamsEnding():
  			return
 +		case ev := <-progress:
-+			if started {
-+				if !still() {
++			if out.started {
++				if !still.ok() {
 +					return
 +				}
-+				if !write("route", "", ev) || rc.Flush() != nil {
++				if !out.event("route", "", ev) || !out.flush() {
 +					return
 +				}
 +			}
  		case <-wake:
  		case <-beat.C:
- 			checked = time.Time{}
+ 			if !still.now() || !out.event("heartbeat", "", struct{}{}) || !out.flush() {
 diff --git a/internal/gateway/route_events_test.go b/internal/gateway/route_events_test.go
 index b75196a..0f1d22d 100644
 --- a/internal/gateway/route_events_test.go
@@ -243,7 +243,7 @@ index b75196a..0f1d22d 100644
 +	}
 +}
 diff --git a/internal/gateway/trace.go b/internal/gateway/trace.go
-index 23caf47..90a2a49 100644
+index 9f8de5f..1c23fb8 100644
 --- a/internal/gateway/trace.go
 +++ b/internal/gateway/trace.go
 @@ -190,6 +190,9 @@ type Route struct {
