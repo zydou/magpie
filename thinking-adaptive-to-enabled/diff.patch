@@ -1,45 +1,88 @@
+diff --git a/internal/gateway/gateway.go b/internal/gateway/gateway.go
+index 5167a92..b292638 100644
+--- a/internal/gateway/gateway.go
++++ b/internal/gateway/gateway.go
+@@ -10225,11 +10225,11 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
+ 			if res, err = s.forward(r.Context(), p, proto, model, path, p.Prepare(nb), r.Header); err != nil {
+ 				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
+ 			}
+-		} else if nb, ok := withThinkingEnabled(body); ok && thinkingNeededRefusal.Match(b) {
++		} else if nb, ok := asThinkingEnabled(body); ok && thinkingNeededRefusal.Match(b) {
+ 			// thinking left out or off, turned away by an upstream that
+ 			// takes the model only thinking (Claude Desktop's check, a
+-			// title): asked again thinking at the least budget, and so
+-			// from then on
++			// title), or adaptive, turned away for "enabled" alone: asked
++			// again thinking enabled, and so from then on
+ 			s.markThinkingNeeded(p, proto, model, upstream)
+ 			if res, err = s.forward(r.Context(), p, proto, model, path, p.Prepare(nb), r.Header); err != nil {
+ 				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
+@@ -11738,11 +11738,15 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to
+ 			continue
+ 		}
+ 		if res.StatusCode == http.StatusBadRequest && thinkingNeededRefusal.Match(b) && s.fits(p.ID, thinkingNeeded(model), to) {
+-			if _, off := withThinkingEnabled(body); to == provider.Anthropic && off || to != provider.Anthropic && (req.ThinkOff || req.Effort == "" || offEffort(req.Effort)) {
++			_, ok := asThinkingEnabled(body)
++			if to == provider.Anthropic && ok || to != provider.Anthropic && (req.ThinkOff || req.Effort == "" || offEffort(req.Effort)) {
+ 				// sent no thinking, or thinking off, which the upstream
+ 				// takes the model only with (Claude Desktop's check, a
+-				// title): asked again thinking at its least, and so from
+-				// then on
++				// title), or adaptive, which it turns away for "enabled"
++				// alone (a relay's "field Thinking.Type invalid, should
++				// be one of: enabled"): asked again thinking enabled
++				// (thinkingAsTaken reads the mark on the next build),
++				// and so from then on
+ 				s.markThinkingNeeded(p, to, model, wire)
+ 				continue
+ 			}
 diff --git a/internal/gateway/thinking_needed.go b/internal/gateway/thinking_needed.go
-index bc2a78347..7a2a3d060 100644
+index bc2a783..3944474 100644
 --- a/internal/gateway/thinking_needed.go
 +++ b/internal/gateway/thinking_needed.go
-@@ -14,7 +14,9 @@ import (
+@@ -14,7 +14,11 @@ import (
  // no thinking) with `thinking.type must be "enabled"` (cybercaius on
  // Discord, v0.1.1862, his own 天翼云 provider). Read off the reply, not
  // the provider: any upstream that says it is asked again thinking.
 -var thinkingNeededRefusal = lazyre.New(`(?i)thinking[._ ]type\W+(?:must|should|has to) be\W+enabled\b`)
-+// Also matches providers that reject "adaptive" and only accept "enabled"
-+// or "disabled" (e.g. "field Thinking.Type invalid, should be one of: enabled").
-+var thinkingNeededRefusal = lazyre.New(`(?i)thinking[._ ]type\W+(?:must|should|has to) be\W+enabled\b|field Thinking\.Type invalid, should be one of: enabled`)
++// An upstream that takes no adaptive thinking says it in the same words,
++// naming the field and the one type it takes: a relay's `field
++// Thinking.Type invalid, should be one of: enabled` for a model sent
++// thinking.type adaptive (zydou's own provider).
++var thinkingNeededRefusal = lazyre.New(`(?i)thinking[._ ]type\W+(?:must|should|has to) be\W+enabled\b|thinking\.type\W+invalid\W+should be one of\W+enabled\b`)
  
  // thinkingNeeded is how unfit remembers an upstream that takes model only
  // with thinking enabled (thinkingNeededRefusal).
-@@ -90,6 +92,13 @@ func (s *Server) thinkingAsTaken(p provider.Provider, body []byte) []byte {
- 	case m != "" && !s.fits(p.ID, adaptiveNeeded(m), provider.Anthropic):
- 		return asAdaptive(body)
- 	case m == "" || s.fits(p.ID, thinkingNeeded(m), provider.Anthropic):
-+		// If the upstream requires thinking enabled (thinkingNeeded), but the
-+		// client sent "adaptive", convert it to "enabled" for non-adaptiveOnly models.
-+		// adaptiveThinking only handles adaptiveOnly (Claude) models; for others,
-+		// we need to explicitly convert adaptive -> enabled here.
-+		if th := topGet(body, "thinking"); th.Get("type").String() == "adaptive" && !adaptiveOnly(m) {
-+			return asEnabled(body)
-+		}
- 		return adaptiveThinking(body)
- 	}
- 	return body
-@@ -110,3 +119,31 @@ func (s *Server) refuseEnabledThinking(p provider.Provider, errBody, body []byte
- 	s.markUnfit(p.ID, adaptiveNeeded(m), provider.Anthropic)
- 	return true
+@@ -51,6 +55,43 @@ func withThinkingEnabled(body []byte) ([]byte, bool) {
+ 	return out, true
  }
+ 
++// asThinkingEnabled is a Messages body for a model whose upstream said
++// thinking must be "enabled" (thinkingNeededRefusal): one that asked for
++// no thinking, or turned it off, is given the least budget
++// (withThinkingEnabled), and one that asked adaptively is made "enabled"
++// (asEnabled), as the upstream takes no other type. false for a body
++// that asks to think "enabled" already, or isn't JSON.
++func asThinkingEnabled(body []byte) ([]byte, bool) {
++	if topGet(body, "thinking").Get("type").String() == "adaptive" {
++		return asEnabled(body)
++	}
++	return withThinkingEnabled(body)
++}
 +
-+// asEnabled converts a body's thinking from "adaptive" to "enabled",
-+// preserving display and budget_tokens. Used when an upstream requires
-+// thinking enabled but the client sent adaptive (and the model isn't
-+// adaptiveOnly, which would be handled by adaptiveThinking).
-+func asEnabled(body []byte) []byte {
++// asEnabled is body's thinking "adaptive" made "enabled", for a model
++// whose upstream said thinking must be "enabled" (thinkingNeededRefusal):
++// the display and the budget the client asked are kept, as adaptive
++// thinking's own, and so is the level it asked in output_config.effort,
++// which is the client's own word for how hard to think. false when the
++// body isn't JSON or asks no adaptive thinking.
++func asEnabled(body []byte) ([]byte, bool) {
++	if !gjson.ValidBytes(body) {
++		return nil, false
++	}
 +	th := topGet(body, "thinking")
 +	if th.Get("type").String() != "adaptive" {
-+		return body
++		return nil, false
 +	}
 +	thinking := map[string]any{"type": "enabled"}
 +	if d := th.Get("display"); d.Exists() {
@@ -48,14 +91,123 @@ index bc2a78347..7a2a3d060 100644
 +	if b := th.Get("budget_tokens"); b.Exists() {
 +		thinking["budget_tokens"] = b.Value()
 +	}
-+	fields := map[string]any{"thinking": thinking}
-+	// If output_config.effort was derived from the adaptive budget, remove it
-+	// since we're no longer adaptive
-+	if topGet(body, "output_config").Get("effort").Exists() {
-+		// Check if the effort came from the budget (no turn-level effort)
-+		if turnEffort(body) == "" {
-+			fields["output_config"] = map[string]any{}
++	return withFields(body, map[string]any{"thinking": thinking}), true
++}
++
+ // markThinkingNeeded remembers that p takes model only thinking, by the
+ // name magpie knows it and the vendor's (wire), which forwardOnce reads
+ // off the body: thinking enabled isn't made adaptive for it there, as
+@@ -89,6 +130,16 @@ func (s *Server) thinkingAsTaken(p provider.Provider, body []byte) []byte {
+ 	switch {
+ 	case m != "" && !s.fits(p.ID, adaptiveNeeded(m), provider.Anthropic):
+ 		return asAdaptive(body)
++	case m != "" && !s.fits(p.ID, thinkingNeeded(m), provider.Anthropic):
++		// its upstream said thinking must be "enabled" (a relay's
++		// "field Thinking.Type invalid, should be one of: enabled"): a
++		// request asking it adaptively goes "enabled", and so from then
++		// on (withThinkingEnabled gives one that asks for none the
++		// least budget)
++		if nb, ok := asEnabled(body); ok {
++			return nb
++		}
++		return body
+ 	case m == "" || s.fits(p.ID, thinkingNeeded(m), provider.Anthropic):
+ 		return adaptiveThinking(body)
+ 	}
+diff --git a/internal/gateway/thinking_adaptive_refused_test.go b/internal/gateway/thinking_adaptive_refused_test.go
+new file mode 100644
+--- /dev/null
++++ b/internal/gateway/thinking_adaptive_refused_test.go
+@@ -0,0 +1,92 @@
++package gateway
++
++import (
++	"bytes"
++	"encoding/json"
++	"net/http/httptest"
++	"strings"
++	"testing"
++
++	"github.com/yetone/magpie/internal/provider"
++)
++
++// thinkingTypeInvalid is a relay's refusal of thinking.type "adaptive"
++// for a model it takes "enabled" alone, as zydou's own provider said
++// it: the field, the value, and the one type it takes.
++const thinkingTypeInvalid = `{"type":"error","error":{"type":"invalid_request_error","message":"field Thinking.Type invalid, should be one of: enabled"}}`
++
++// A relay that takes thinking.type "enabled" alone turns an adaptive
++// request away with "field Thinking.Type invalid, should be one of:
++// enabled": magpie asks it again "enabled", and from then on every
++// adaptive request of that model goes "enabled", its display and budget
++// kept, without the relay's refusal being seen again.
++func TestAdaptiveRefusedGoesEnabled(t *testing.T) {
++	f := &fake{t: t, ctype: "application/json", reply: `{"id":"msg","type":"message","content":[]}`}
++	f.refuse = func(b []byte) (int, string) {
++		if bytes.Contains(b, []byte(`"type":"adaptive"`)) {
++			return 400, thinkingTypeInvalid
++		}
++		return 0, ""
++	}
++	setup(t, provider.Anthropic, f)
++	const adaptive = `{"model":"fake/m1","max_tokens":32000,"thinking":{"type":"adaptive","display":"summarized","budget_tokens":10000},"output_config":{"effort":"high"},"messages":[{"role":"user","content":"hi"}]}`
++	// one magpie holds what it learns of an upstream (unfit), so the two
++	// requests share it, as they would in a running one
++	srv := New()
++	send := func(body string) (int, string) {
++		t.Helper()
++		rec := httptest.NewRecorder()
++		srv.Handler().ServeHTTP(rec, httptest.NewRequest("POST", "/v1/messages", strings.NewReader(body)))
++		return rec.Code, rec.Body.String()
++	}
++	// the refusal is learned: asked again "enabled", the budget kept, and
++	// the level the client asked kept too; display is Claude's, so it is
++	// taken out for a model that isn't one (withoutForeignDisplay)
++	if code, body := send(adaptive); code != 200 || f.calls != 2 {
++		t.Fatalf("%d %s after %d calls, last sent %s", code, body, f.calls, f.got)
++	}
++	var sent struct {
++		Thinking struct {
++			Type         string `json:"type"`
++			Display      string `json:"display"`
++			BudgetTokens int    `json:"budget_tokens"`
++		} `json:"thinking"`
++		OutputConfig struct {
++			Effort string `json:"effort"`
++		} `json:"output_config"`
++	}
++	if err := json.Unmarshal(f.got, &sent); err != nil {
++		t.Fatal(err)
++	}
++	if sent.Thinking.Type != "enabled" || sent.Thinking.Display != "" || sent.Thinking.BudgetTokens != 10000 || sent.OutputConfig.Effort != "high" {
++		t.Errorf("retried as %s, want thinking enabled with the budget kept and the level kept", f.got)
++	}
++	// learned: the next adaptive request goes "enabled" at once
++	f.calls = 0
++	if code, body := send(adaptive); code != 200 || f.calls != 1 {
++		t.Fatalf("again: %d %s after %d calls, last sent %s", code, body, f.calls, f.got)
++	}
++	if !bytes.Contains(f.got, []byte(`"type":"enabled"`)) || bytes.Contains(f.got, []byte(`"type":"adaptive"`)) {
++		t.Errorf("again sent %s, want thinking enabled", f.got)
++	}
++}
++
++// asEnabled keeps the display and the budget a request asked for, and
++// leaves one that asks no adaptive thinking alone.
++func TestAsEnabled(t *testing.T) {
++	for in, want := range map[string]string{
++		`{"thinking":{"type":"adaptive"}}`:                                          `{"thinking":{"type":"enabled"}}`,
++		`{"thinking":{"type":"adaptive","display":"omitted","budget_tokens":2048}}`: `{"thinking":{"budget_tokens":2048,"display":"omitted","type":"enabled"}}`,
++	} {
++		got, ok := asEnabled([]byte(in))
++		var a, b any
++		if !ok || json.Unmarshal(got, &a) != nil || json.Unmarshal([]byte(want), &b) != nil || !jsonEqual(a, b) {
++			t.Errorf("asEnabled(%s) = %s %v, want %s", in, got, ok, want)
 +		}
 +	}
-+	return withFields(body, fields)
++	for _, in := range []string{`{"thinking":{"type":"enabled","budget_tokens":2048}}`, `{"thinking":{"type":"disabled"}}`, `{"max_tokens":8}`, `not json`} {
++		if _, ok := asEnabled([]byte(in)); ok {
++			t.Errorf("asEnabled(%s) changed it", in)
++		}
++	}
 +}
