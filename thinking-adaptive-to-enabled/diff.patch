@@ -1,0 +1,61 @@
+diff --git a/internal/gateway/thinking_needed.go b/internal/gateway/thinking_needed.go
+index bc2a78347..7a2a3d060 100644
+--- a/internal/gateway/thinking_needed.go
++++ b/internal/gateway/thinking_needed.go
+@@ -14,7 +14,9 @@ import (
+ // no thinking) with `thinking.type must be "enabled"` (cybercaius on
+ // Discord, v0.1.1862, his own 天翼云 provider). Read off the reply, not
+ // the provider: any upstream that says it is asked again thinking.
+-var thinkingNeededRefusal = lazyre.New(`(?i)thinking[._ ]type\W+(?:must|should|has to) be\W+enabled\b`)
++// Also matches providers that reject "adaptive" and only accept "enabled"
++// or "disabled" (e.g. "field Thinking.Type invalid, should be one of: enabled").
++var thinkingNeededRefusal = lazyre.New(`(?i)thinking[._ ]type\W+(?:must|should|has to) be\W+enabled\b|field Thinking\.Type invalid, should be one of: enabled`)
+ 
+ // thinkingNeeded is how unfit remembers an upstream that takes model only
+ // with thinking enabled (thinkingNeededRefusal).
+@@ -90,6 +92,13 @@ func (s *Server) thinkingAsTaken(p provider.Provider, body []byte) []byte {
+ 	case m != "" && !s.fits(p.ID, adaptiveNeeded(m), provider.Anthropic):
+ 		return asAdaptive(body)
+ 	case m == "" || s.fits(p.ID, thinkingNeeded(m), provider.Anthropic):
++		// If the upstream requires thinking enabled (thinkingNeeded), but the
++		// client sent "adaptive", convert it to "enabled" for non-adaptiveOnly models.
++		// adaptiveThinking only handles adaptiveOnly (Claude) models; for others,
++		// we need to explicitly convert adaptive -> enabled here.
++		if th := topGet(body, "thinking"); th.Get("type").String() == "adaptive" && !adaptiveOnly(m) {
++			return asEnabled(body)
++		}
+ 		return adaptiveThinking(body)
+ 	}
+ 	return body
+@@ -110,3 +119,31 @@ func (s *Server) refuseEnabledThinking(p provider.Provider, errBody, body []byte
+ 	s.markUnfit(p.ID, adaptiveNeeded(m), provider.Anthropic)
+ 	return true
+ }
++
++// asEnabled converts a body's thinking from "adaptive" to "enabled",
++// preserving display and budget_tokens. Used when an upstream requires
++// thinking enabled but the client sent adaptive (and the model isn't
++// adaptiveOnly, which would be handled by adaptiveThinking).
++func asEnabled(body []byte) []byte {
++	th := topGet(body, "thinking")
++	if th.Get("type").String() != "adaptive" {
++		return body
++	}
++	thinking := map[string]any{"type": "enabled"}
++	if d := th.Get("display"); d.Exists() {
++		thinking["display"] = d.Value()
++	}
++	if b := th.Get("budget_tokens"); b.Exists() {
++		thinking["budget_tokens"] = b.Value()
++	}
++	fields := map[string]any{"thinking": thinking}
++	// If output_config.effort was derived from the adaptive budget, remove it
++	// since we're no longer adaptive
++	if topGet(body, "output_config").Get("effort").Exists() {
++		// Check if the effort came from the budget (no turn-level effort)
++		if turnEffort(body) == "" {
++			fields["output_config"] = map[string]any{}
++		}
++	}
++	return withFields(body, fields)
++}

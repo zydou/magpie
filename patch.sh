@@ -7,12 +7,14 @@
 # patch lives in its own directory here as diff.patch, with a README.md
 # saying what it does and how to regenerate it when upstream drifts it:
 #
-#   route-events-verbose/       route events carry the session and the
+#   route-events-verbose/           route events carry the session and the
 #                               running reply size (magpie-status daemon)
-#   skip-claude-agent-summary/  Claude Code progress summaries answered
+#   skip-claude-agent-summary/      Claude Code progress summaries answered
 #                               in the gateway; nothing goes upstream
-#   redact-aliases/             masked words go to vendors as chosen
+#   redact-aliases/                 masked words go to vendors as chosen
 #                               stand-ins (redactAliases), fail-closed
+#   thinking-adaptive-to-enabled/   convert "adaptive" to "enabled" for
+#                               providers that reject adaptive
 #
 # The tests run here, not in the workflow step that follows: a patched
 # tree that isn't upstream's is exactly the tree a regression hides in,
@@ -37,6 +39,7 @@ apply() {
 apply route-events-verbose/diff.patch "route_events.go, trace.go or route_events_test.go"
 apply skip-claude-agent-summary/diff.patch "gateway.go, observe.go or codex_titles.go"
 apply redact-aliases/diff.patch "redact.go, alias.go, settings.go (settings or masking), masking.go, set.go, settingsapi.go or settings_keep_test.go"
+apply thinking-adaptive-to-enabled/diff.patch "thinking_needed.go"
 
 echo "::group::go vet"
 CGO_ENABLED=0 go vet -tags nogui,grpcnotrace ./...
