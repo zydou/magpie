@@ -1,8 +1,8 @@
 diff --git a/internal/gui/settings_keep_test.go b/internal/gui/settings_keep_test.go
-index b9b57a3..f7aafef 100644
+index 79b363f..e64cf6f 100644
 --- a/internal/gui/settings_keep_test.go
 +++ b/internal/gui/settings_keep_test.go
-@@ -164,6 +164,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
+@@ -183,6 +183,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
  		ModelEffortDeciders:     map[string]string{"p/m": "ts/jev-latest"},
  		ModelFastOffered:        map[string]bool{"p/m": true},
  		RedactRules:             []redact.Rule{{Kind: "prefix", Prefix: "oc_sk_"}},
@@ -12,10 +12,10 @@ index b9b57a3..f7aafef 100644
  		RedactAllow:             []string{"team@kelvarn.io"},
  		LAN:                     true,
 diff --git a/internal/masking/masking.go b/internal/masking/masking.go
-index 51aa1e1..9bdc579 100644
+index 5d6d4d5..b00b7ce 100644
 --- a/internal/masking/masking.go
 +++ b/internal/masking/masking.go
-@@ -68,7 +68,7 @@ func WithUnread(ctx context.Context) (context.Context, func() int) {
+@@ -70,7 +70,7 @@ func WithUnread(ctx context.Context) (context.Context, func() int) {
  // route ctx has (WithRoute).
  func optionsCtx(ctx context.Context) redact.Options {
  	st := settings.Shared()
@@ -25,7 +25,7 @@ index 51aa1e1..9bdc579 100644
  	o.Route, _ = ctx.Value(routeKey{}).(string)
  	if forced, _ := ctx.Value(forcedKey{}).(bool); forced && !Wanted(st) {
 diff --git a/internal/masking/set.go b/internal/masking/set.go
-index ac94b21..ec7afba 100644
+index f442f31..261df98 100644
 --- a/internal/masking/set.go
 +++ b/internal/masking/set.go
 @@ -171,6 +171,7 @@ func (s Set) Apply(st *settings.Settings) {
@@ -480,10 +480,10 @@ index 0000000..fed5cd1
 +	}
 +}
 diff --git a/internal/redact/redact.go b/internal/redact/redact.go
-index b5d5483..588b1e9 100644
+index 8fbb5f4..c279316 100644
 --- a/internal/redact/redact.go
 +++ b/internal/redact/redact.go
-@@ -53,7 +53,11 @@ type Options struct {
+@@ -71,7 +71,11 @@ type Options struct {
  	// of 91234567, 0.123456 or 123456.78 (wholeWord). Off, a word is found
  	// anywhere, inside a longer one too.
  	WordsWhole bool
@@ -496,19 +496,19 @@ index b5d5483..588b1e9 100644
  	// Kinds turns each of the Categories of personal data on or off by its
  	// id, where the user chose; one not in it is as its Category.On says.
  	// None of them is masked while Personal is off.
-@@ -939,9 +943,9 @@ func makeRoom() {
+@@ -1041,9 +1045,9 @@ func makeRoom() {
  // its form (Shape).
  func (o Options) put() func(kind, v string) string {
  	if o.Shape {
--		return standIn(shaped)
-+		return o.aliasPut(standIn(shaped))
+-		return standIn(o.shaped)
++		return o.aliasPut(standIn(o.shaped))
  	}
 -	return standIn(placeholder)
 +	return o.aliasPut(standIn(placeholder))
  }
  
  // ---- masking --------------------------------------------------------------------
-@@ -1214,6 +1218,11 @@ func Preview(s string, o Options) string {
+@@ -1336,6 +1340,11 @@ func Preview(s string, o Options) string {
  	}
  	tagOrShape := put
  	put = func(kind, v string) string {
@@ -521,10 +521,10 @@ index b5d5483..588b1e9 100644
  			return standInOf(v) // a user name's made-up name (shape.go)
  		}
 diff --git a/internal/settings/settings.go b/internal/settings/settings.go
-index bac5dc2..350dbf1 100644
+index f75cfc7..cf297d0 100644
 --- a/internal/settings/settings.go
 +++ b/internal/settings/settings.go
-@@ -373,8 +373,14 @@ type Settings struct {
+@@ -381,8 +381,14 @@ type Settings struct {
  	RedactWordsAnyCase bool `json:"redactWordsAnyCase,omitempty"`
  	// RedactWordsWhole matches RedactWords only as whole words (acmilan_
  	// on Discord); off, the default, a word is found inside longer ones too.
@@ -541,7 +541,7 @@ index bac5dc2..350dbf1 100644
  	// RedactImagesOff sends the images a request carries as written:
  	// on, the default, the text masking finds in each is covered on this
  	// computer (internal/imgmask; rigentei on X). RedactImagesStrict holds
-@@ -3800,6 +3806,11 @@ func saveOwn(s Settings, recording, reads bool) error {
+@@ -3909,6 +3915,11 @@ func saveOwn(s Settings, recording, reads bool) error {
  		return err
  	}
  	s.RedactRules = rules
@@ -554,10 +554,10 @@ index bac5dc2..350dbf1 100644
  		return err
  	}
 diff --git a/internal/settingsapi/settingsapi.go b/internal/settingsapi/settingsapi.go
-index b6bf413..1a90494 100644
+index ed0e9b4..01e1a88 100644
 --- a/internal/settingsapi/settingsapi.go
 +++ b/internal/settingsapi/settingsapi.go
-@@ -236,6 +236,12 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
+@@ -247,6 +247,12 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
  	if _, sent := fields["updateChannel"]; !sent {
  		in.UpdateChannel = cur.UpdateChannel
  	}
@@ -570,7 +570,7 @@ index b6bf413..1a90494 100644
  	// nor whether the masked words match in any case
  	if _, sent := fields["redactWordsAnyCase"]; !sent {
  		in.RedactWordsAnyCase = cur.RedactWordsAnyCase
-@@ -471,6 +477,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
+@@ -490,6 +496,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
  	in.ClaudeCodeNoDownload = cur.ClaudeCodeNoDownload // set on its own (claude-code-download)
  	in.GatewayConversations = cur.GatewayConversations // Sessions' explicit recording consent
  	in.RedactRules = cur.RedactRules                   // the masking rules, set on their own
