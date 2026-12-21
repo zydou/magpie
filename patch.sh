@@ -11,6 +11,8 @@
 #                               running reply size (magpie-status daemon)
 #   redact-aliases/                 masked words go to vendors as chosen
 #                               stand-ins (redactAliases), fail-closed
+#   placeholder-note-detailed/      the masking placeholder note says the
+#                               forms and the mistakes at length
 #
 # The tests run here, not in the workflow step that follows: a patched
 # tree that isn't upstream's is exactly the tree a regression hides in,
@@ -34,6 +36,7 @@ apply() {
 
 apply route-events-verbose/diff.patch "route_events.go, trace.go or route_events_test.go"
 apply redact-aliases/diff.patch "redact.go, alias.go, settings.go (settings or masking), masking.go, set.go, settingsapi.go or settings_keep_test.go"
+apply placeholder-note-detailed/diff.patch "placeholder_note.go"
 
 echo "::group::go vet"
 CGO_ENABLED=0 go vet -tags nogui,grpcnotrace ./...

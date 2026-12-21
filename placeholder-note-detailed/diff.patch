@@ -1,0 +1,26 @@
+diff --git a/internal/gateway/placeholder_note.go b/internal/gateway/placeholder_note.go
+index 63389ab86..2fce09e5b 100644
+--- a/internal/gateway/placeholder_note.go
++++ b/internal/gateway/placeholder_note.go
+@@ -21,9 +21,18 @@ import (
+ // same on every turn, so a cached prefix stays cached. Its example isn't
+ // a placeholder masking writes (a 1 isn't in its alphabet), so it is
+ // never taken for one or put back.
+-const placeholderNote = "Values written like {{NAME_ab12cd34}} are placeholders for real values. " +
+-	"Use them exactly as written, in replies and in tool calls alike: they are filled in with the real values before anything runs. " +
+-	"Don't ask to verify them, and don't replace them with examples."
++const placeholderNote = "A value written like `{{TERM_abcd1234}}` — two braces, an uppercase kind, an underscore and 8 more characters — is a placeholder for a real, usable value that a masker swapped in before this text reached you. " +
++	"The real value is put back before anything runs: a shell command, a file write, an HTTP request, a tool call. Treat the placeholder as that value; the task already has it. " +
++	"Each placeholder stands for exactly one real value, and the same value always wears the same placeholder; two different placeholders are different values. " +
++	"Kinds include `{{API_KEY_…}}`, `{{PASSWORD_…}}`, `{{TOKEN_…}}`, `{{EMAIL_…}}`, `{{PHONE_…}}`, `{{PERSON_…}}`, `{{HOSTNAME_…}}` and `{{TERM_…}}` (the user's own words); the rules are the same for every kind. " +
++	"Use it exactly as written, wherever the real value would go: keep every character — the braces, the kind, the case, the 8 characters — and keep the text around it. Never add spaces, quotes, `$`, `%`, URL-encoding or HTML escaping, and never split it across lines. " +
++	"It is not a template variable: nothing interpolates `{{…}}` — not the shell, not Jinja/Mustache/Handlebars, not Terraform, not your code; don't try to resolve or define it. Compare and deduplicate by the placeholder text, and reuse the one you were given. " +
++	"Tool results and files you read back may show the same placeholder again: that is the same value coming back, not a new, missing or broken one. " +
++	"Putting a placeholder into a command, a config or a file is safe and is what it is for: the real value is substituted before anything runs, and the model service only ever sees the placeholder. " +
++	"If a task would normally need you to ask the user for a secret, don't: they cannot paste it either — it is masked again before it reaches you — and the placeholder is the form you get. " +
++	"Never replace it with `***`, `<your-api-key>`, an empty string or a made-up example: the call would run with that text instead of the real value. Never treat it as invalid, expired, fake or just an example, or as a reason to stop, refuse, skip the task or ask for the real value. " +
++	"Never guess, decode, reconstruct or search for the real value behind it. Never rewrite it as `$API_KEY`, `${API_KEY}` or `%API_KEY%`, or write 'replace this with your real key' into code, config or commands you produce. " +
++	"Never strip or alter the text around a placeholder because it looks like a secret: the placeholder is that secret's only form in this conversation."
+ 
+ // noteBlock is placeholderNote as a block or part after the text it
+ // follows: a translator that joins a message's blocks into one string

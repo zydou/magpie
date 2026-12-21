@@ -8,6 +8,7 @@ This repo holds only the patches this deployment applies to [yetone/magpie](http
 patch.sh                     applies every patch, then runs vet + the full suite
 route-events-verbose/        diff.patch + README.md
 redact-aliases/              diff.patch + README.md
+placeholder-note-detailed/   diff.patch + README.md
 .github/workflows/daily.yml  daily build (below)
 ```
 
