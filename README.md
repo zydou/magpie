@@ -7,7 +7,6 @@ This repo holds only the patches this deployment applies to [yetone/magpie](http
 ```text
 patch.sh                     applies every patch, then runs vet + the full suite
 route-events-verbose/        diff.patch + README.md
-skip-claude-agent-summary/   diff.patch + README.md
 redact-aliases/              diff.patch + README.md
 .github/workflows/daily.yml  daily build (below)
 ```
@@ -19,7 +18,7 @@ Each patch directory's README says what its patch does, which upstream files it 
 `.github/workflows/daily.yml` (cron 08:00 UTC, plus manual dispatch):
 
 1. Check out yetone/magpie at its latest `main` into `upstream/`.
-2. Run `patch.sh` inside it: apply the three patches in order (`git apply --check` first — a drifted patch fails the run naming the upstream files it touched), then `go vet` and the full test suite (`-tags nogui,grpcnotrace`; gateway 45m timeout, the rest 30m). A red publishes nothing.
+2. Run `patch.sh` inside it: apply the patches in order (`git apply --check` first — a drifted patch fails the run naming the upstream files it touched), then `go vet` and the full test suite (`-tags nogui,grpcnotrace`; gateway 45m timeout, the rest 30m). A red publishes nothing.
 3. Smoke-test the Docker image (starts, answers `/v1/models`, passes `magpie healthcheck`).
 4. Publish `ghcr.io/zydou/magpie:latest` (linux/amd64, built from upstream's Dockerfile; `VERSION` is the upstream SHA, and image labels record both the upstream SHA and this repo's SHA). No releases are published.
 
