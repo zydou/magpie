@@ -1,17 +1,19 @@
 ---
 name: Daily upstream, patches, image
 
-# Every day (and by hand): check out yetone/magpie at its latest main,
-# apply this repo's patches with patch.sh (which also runs vet and the
-# full test suite — a red publishes nothing), smoke-test the Docker
-# image, and publish ghcr.io/zydou/magpie:latest (linux/amd64 only;
-# this deployment runs amd64). No releases are published, and upstream
-# is never checked out as a fork branch — its code is a build input.
-# If a patch drifts, patch.sh fails naming it; regenerate that topic's
-# diff.patch per its README (and the root README) and push.
+# Every day, on every push to main (and by hand): check out yetone/magpie
+# at its latest main, apply this repo's patches with patch.sh (which also
+# runs vet and the full test suite — a red publishes nothing), smoke-test
+# the Docker image, and publish ghcr.io/zydou/magpie:latest (linux/amd64
+# only; this deployment runs amd64). No releases are published, and
+# upstream is never checked out as a fork branch — its code is a build
+# input. If a patch drifts, patch.sh fails naming it; regenerate that
+# topic's diff.patch per its README (and the root README) and push.
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
   schedule:
     - cron: "0 8 * * *"
 

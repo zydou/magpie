@@ -15,14 +15,14 @@ Each patch directory's README says what its patch does, which upstream files it 
 
 ## Daily build
 
-`.github/workflows/daily.yml` (cron 08:00 UTC, plus manual dispatch):
+`.github/workflows/daily.yml` (cron 08:00 UTC, on every push to `main`, plus manual dispatch):
 
 1. Check out yetone/magpie at its latest `main` into `upstream/`.
 2. Run `patch.sh` inside it: apply the patches in order (`git apply --check` first — a drifted patch fails the run naming the upstream files it touched), then `go vet` and the full test suite (`-tags nogui,grpcnotrace`; gateway 45m timeout, the rest 30m). A red publishes nothing.
 3. Smoke-test the Docker image (starts, answers `/v1/models`, passes `magpie healthcheck`).
 4. Publish `ghcr.io/zydou/magpie:latest` (linux/amd64, built from upstream's Dockerfile; `VERSION` is the upstream SHA, and image labels record both the upstream SHA and this repo's SHA). No releases are published.
 
-Upstream moves fast, so there is no skip/dedup logic: every run re-tests and rebuilds. Pushing any commit here also just queues the next scheduled run — dispatch the workflow by hand to build immediately.
+Upstream moves fast, so there is no skip/dedup logic: every run re-tests and rebuilds. Pushing a commit to `main` runs it too (queued behind a run in progress, never cancelling it), and it can be dispatched by hand to build immediately.
 
 ## Updating a patch after upstream drift
 
