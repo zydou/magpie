@@ -1,10 +1,10 @@
 diff --git a/internal/gateway/gateway.go b/internal/gateway/gateway.go
-index 3e65fa5..b004876 100644
+index 35765ec..5bd2bc4 100644
 --- a/internal/gateway/gateway.go
 +++ b/internal/gateway/gateway.go
-@@ -10297,13 +10297,18 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
+@@ -10460,13 +10460,18 @@ func (s *Server) passthrough(w http.ResponseWriter, r *http.Request, p provider.
  			if res, err = s.forward(r.Context(), p, proto, model, path, p.Prepare(withLeastEffort(p, model, nb)), r.Header); err != nil {
- 				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
+ 				return writeForwardDone(w, proto, p, err)
  			}
 -		} else if nb, ok := withThinkingEnabled(body); ok && thinkingNeededRefusal.Match(b) {
 +		} else if nb, ok := asThinkingEnabled(body); ok && thinkingNeededRefusal.Match(b) {
@@ -22,10 +22,10 @@ index 3e65fa5..b004876 100644
 +				nb = withLeastEffort(p, model, nb)
 +			}
 +			if res, err = s.forward(r.Context(), p, proto, model, path, p.Prepare(nb), r.Header); err != nil {
- 				return writeError(w, proto, 502, nameOnce(p, err.Error())), err.Error(), true
+ 				return writeForwardDone(w, proto, p, err)
  			}
  		} else if nb, ok := withoutSampling(body); ok && samplingDeprecated.Match(b) {
-@@ -11814,11 +11819,15 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to
+@@ -11981,11 +11986,15 @@ func (s *Server) forwardTranslated(ctx context.Context, p provider.Provider, to
  			continue
  		}
  		if res.StatusCode == http.StatusBadRequest && thinkingNeededRefusal.Match(b) && s.fits(p.ID, thinkingNeeded(model), to) {
