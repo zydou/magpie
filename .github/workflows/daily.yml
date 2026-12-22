@@ -108,3 +108,24 @@ jobs:
             VERSION=${{ steps.upstream.outputs.sha }}
           cache-from: type=gha,scope=amd64
           cache-to: type=gha,scope=amd64,mode=max
+
+  # https://github.com/liskin/gh-workflow-keepalive
+  keepalive:
+    if: github.event_name == 'schedule'
+    name: Keepalive
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    env:
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Re-enable workflow
+        run: |
+          case "${GITHUB_WORKFLOW_REF:?}" in
+          "${GITHUB_REPOSITORY:?}"/.github/workflows/*.y*ml@*) ;;
+          *) false ;;
+          esac
+          workflow="${GITHUB_WORKFLOW_REF%%@*}"
+          workflow="${workflow#"${GITHUB_REPOSITORY}"/.github/workflows/}"
+          echo "Re-enable $workflow"
+          gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow}/enable"
