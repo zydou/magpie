@@ -1,8 +1,8 @@
 diff --git a/internal/gui/settings_keep_test.go b/internal/gui/settings_keep_test.go
-index 79b363f..e64cf6f 100644
+index d8070dbf2..201214c4f 100644
 --- a/internal/gui/settings_keep_test.go
 +++ b/internal/gui/settings_keep_test.go
-@@ -183,6 +183,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
+@@ -184,6 +184,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
  		ModelEffortDeciders:     map[string]string{"p/m": "ts/jev-latest"},
  		ModelFastOffered:        map[string]bool{"p/m": true},
  		RedactRules:             []redact.Rule{{Kind: "prefix", Prefix: "oc_sk_"}},
@@ -12,20 +12,20 @@ index 79b363f..e64cf6f 100644
  		RedactAllow:             []string{"team@kelvarn.io"},
  		LAN:                     true,
 diff --git a/internal/masking/masking.go b/internal/masking/masking.go
-index 5d6d4d5..b00b7ce 100644
+index 2251d2b35..8fc370804 100644
 --- a/internal/masking/masking.go
 +++ b/internal/masking/masking.go
-@@ -70,7 +70,7 @@ func WithUnread(ctx context.Context) (context.Context, func() int) {
- // route ctx has (WithRoute).
- func optionsCtx(ctx context.Context) redact.Options {
- 	st := settings.Shared()
+@@ -91,7 +91,7 @@ func optionsCtx(ctx context.Context) redact.Options {
+ 		st.MaskingOff = false
+ 	}
+ 	st = Live(st)
 -	o := redact.Options{Secrets: st.Redact, Personal: st.RedactPersonal, Kinds: st.RedactKinds, Words: st.RedactWords, WordsAnyCase: st.RedactWordsAnyCase, WordsWhole: st.RedactWordsWhole, Rules: st.RedactRules,
 +	o := redact.Options{Secrets: st.Redact, Personal: st.RedactPersonal, Kinds: st.RedactKinds, Words: st.RedactWords, WordsAnyCase: st.RedactWordsAnyCase, WordsWhole: st.RedactWordsWhole, Rules: st.RedactRules, Aliases: st.RedactAliases,
  		Actions: st.RedactActions, Allow: st.RedactAllow, Shape: st.RedactShape}
  	o.Route, _ = ctx.Value(routeKey{}).(string)
- 	if forced, _ := ctx.Value(forcedKey{}).(bool); forced && !Wanted(st) {
+ 	if forced && !Wanted(st) {
 diff --git a/internal/masking/set.go b/internal/masking/set.go
-index f442f31..261df98 100644
+index f442f3178..261df9873 100644
 --- a/internal/masking/set.go
 +++ b/internal/masking/set.go
 @@ -171,6 +171,7 @@ func (s Set) Apply(st *settings.Settings) {
@@ -38,7 +38,7 @@ index f442f31..261df98 100644
  		st.RedactRules = nil
 diff --git a/internal/redact/alias.go b/internal/redact/alias.go
 new file mode 100644
-index 0000000..349010f
+index 000000000..349010fe0
 --- /dev/null
 +++ b/internal/redact/alias.go
 @@ -0,0 +1,178 @@
@@ -222,7 +222,7 @@ index 0000000..349010f
 +}
 diff --git a/internal/redact/alias_test.go b/internal/redact/alias_test.go
 new file mode 100644
-index 0000000..fed5cd1
+index 000000000..fed5cd1d6
 --- /dev/null
 +++ b/internal/redact/alias_test.go
 @@ -0,0 +1,253 @@
@@ -480,7 +480,7 @@ index 0000000..fed5cd1
 +	}
 +}
 diff --git a/internal/redact/redact.go b/internal/redact/redact.go
-index 8fbb5f4..c279316 100644
+index f125ea470..e4c842b90 100644
 --- a/internal/redact/redact.go
 +++ b/internal/redact/redact.go
 @@ -71,7 +71,11 @@ type Options struct {
@@ -496,7 +496,7 @@ index 8fbb5f4..c279316 100644
  	// Kinds turns each of the Categories of personal data on or off by its
  	// id, where the user chose; one not in it is as its Category.On says.
  	// None of them is masked while Personal is off.
-@@ -1041,9 +1045,9 @@ func makeRoom() {
+@@ -1043,9 +1047,9 @@ func makeRoom() {
  // its form (Shape).
  func (o Options) put() func(kind, v string) string {
  	if o.Shape {
@@ -508,7 +508,7 @@ index 8fbb5f4..c279316 100644
  }
  
  // ---- masking --------------------------------------------------------------------
-@@ -1336,6 +1340,11 @@ func Preview(s string, o Options) string {
+@@ -1388,6 +1392,11 @@ func Preview(s string, o Options) string {
  	}
  	tagOrShape := put
  	put = func(kind, v string) string {
@@ -521,10 +521,10 @@ index 8fbb5f4..c279316 100644
  			return standInOf(v) // a user name's made-up name (shape.go)
  		}
 diff --git a/internal/settings/settings.go b/internal/settings/settings.go
-index f75cfc7..cf297d0 100644
+index 774657558..91783ffc3 100644
 --- a/internal/settings/settings.go
 +++ b/internal/settings/settings.go
-@@ -381,8 +381,14 @@ type Settings struct {
+@@ -420,8 +420,14 @@ type Settings struct {
  	RedactWordsAnyCase bool `json:"redactWordsAnyCase,omitempty"`
  	// RedactWordsWhole matches RedactWords only as whole words (acmilan_
  	// on Discord); off, the default, a word is found inside longer ones too.
@@ -541,7 +541,7 @@ index f75cfc7..cf297d0 100644
  	// RedactImagesOff sends the images a request carries as written:
  	// on, the default, the text masking finds in each is covered on this
  	// computer (internal/imgmask; rigentei on X). RedactImagesStrict holds
-@@ -3909,6 +3915,11 @@ func saveOwn(s Settings, recording, reads bool) error {
+@@ -4037,6 +4043,11 @@ func saveOwn(s Settings, recording, reads bool) error {
  		return err
  	}
  	s.RedactRules = rules
@@ -554,12 +554,12 @@ index f75cfc7..cf297d0 100644
  		return err
  	}
 diff --git a/internal/settingsapi/settingsapi.go b/internal/settingsapi/settingsapi.go
-index ed0e9b4..01e1a88 100644
+index fe5aaa58e..0f6191d96 100644
 --- a/internal/settingsapi/settingsapi.go
 +++ b/internal/settingsapi/settingsapi.go
-@@ -247,6 +247,12 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
- 	if _, sent := fields["updateChannel"]; !sent {
- 		in.UpdateChannel = cur.UpdateChannel
+@@ -251,6 +251,12 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
+ 	if _, sent := fields["maskingOff"]; !sent {
+ 		in.MaskingOff = cur.MaskingOff
  	}
 +	// nor the masked words themselves: a save sending none keeps them,
 +	// or a word's stand-in (local addition, cli-tools/magpie) would
@@ -570,7 +570,7 @@ index ed0e9b4..01e1a88 100644
  	// nor whether the masked words match in any case
  	if _, sent := fields["redactWordsAnyCase"]; !sent {
  		in.RedactWordsAnyCase = cur.RedactWordsAnyCase
-@@ -490,6 +496,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
+@@ -499,6 +505,7 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
  	in.ClaudeCodeNoDownload = cur.ClaudeCodeNoDownload // set on its own (claude-code-download)
  	in.GatewayConversations = cur.GatewayConversations // Sessions' explicit recording consent
  	in.RedactRules = cur.RedactRules                   // the masking rules, set on their own
