@@ -35,7 +35,7 @@ apply() {
 }
 
 apply route-events-verbose/diff.patch "route_events.go, trace.go or route_events_test.go"
-apply redact-aliases/diff.patch "redact.go, alias.go, settings.go (settings or masking), masking.go, set.go, settingsapi.go or settings_keep_test.go"
+apply redact-aliases/diff.patch "redact.go, alias.go, settings.go (settings or masking), masking.go, set.go, settingsapi.go, settings_keep_test.go or cleanmemo_test.go"
 apply placeholder-note-detailed/diff.patch "placeholder_note.go"
 
 echo "::group::go vet"
