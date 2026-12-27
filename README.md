@@ -19,7 +19,7 @@ Each patch directory's README says what its patch does, which upstream files it 
 `.github/workflows/daily.yml` (cron 08:00 UTC, on every push to `main`, plus manual dispatch):
 
 1. Check out yetone/magpie at its latest `main` into `upstream/`.
-2. Run `patch.sh` inside it: apply the patches in order (`git apply --check` first — a drifted patch fails the run naming the upstream files it touched), then `go vet` and the full test suite (`-tags nogui,grpcnotrace`; gateway 45m timeout, the rest 30m). A red publishes nothing.
+2. Run `patch.sh` inside it: apply the patches in order (`git apply --check` first — a drifted patch fails the run naming the upstream files it touched), then `go vet` and the full test suite (`-tags nogui,grpcnotrace`; gateway 45m timeout, the rest 30m). A test that fails is run again once — upstream's timing and heap tests trip on a loaded runner — and one that fails twice is red. A red publishes nothing.
 3. Smoke-test the Docker image (starts, answers `/v1/models`, passes `magpie healthcheck`).
 4. Publish `ghcr.io/zydou/magpie:latest` (linux/amd64, built from upstream's Dockerfile; `VERSION` is the upstream SHA, and image labels record both the upstream SHA and this repo's SHA). No releases are published.
 
