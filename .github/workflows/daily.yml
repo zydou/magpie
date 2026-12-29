@@ -3,12 +3,19 @@ name: Daily upstream, patches, image
 
 # Every day, on every push to main (and by hand): check out yetone/magpie
 # at its latest main, apply this repo's patches with patch.sh (which also
-# runs vet and the full test suite — a red publishes nothing), smoke-test
-# the Docker image, and publish ghcr.io/zydou/magpie:latest (linux/amd64
-# only; this deployment runs amd64). No releases are published, and
-# upstream is never checked out as a fork branch — its code is a build
-# input. If a patch drifts, patch.sh fails naming it; regenerate that
-# topic's diff.patch per its README (and the root README) and push.
+# runs vet and tests — a red publishes nothing), smoke-test the Docker
+# image, and publish ghcr.io/zydou/magpie. Two tags, built from the same
+# upstream SHA and patches, each gated by its own test scope:
+#
+#   :latest   patch.sh full — the whole suite, the deploy tag
+#   :edge     patch.sh related — only the tests covering the patched
+#             files, so it publishes as soon as those are green
+#
+# Both images are linux/amd64 only (this deployment runs amd64). No
+# releases are published, and upstream is never checked out as a fork
+# branch — its code is a build input. If a patch drifts, patch.sh fails
+# naming it; regenerate that topic's diff.patch per its README (and the
+# root README) and push.
 
 on:
   workflow_dispatch:
@@ -30,9 +37,17 @@ env:
 
 jobs:
   build:
-    name: patch, test, publish :latest
+    name: patch, test (${{ matrix.tests }}), publish :${{ matrix.tag }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - tag: latest
+            tests: full
+          - tag: edge
+            tests: related
     # As upstream's docker.yml: a fixed epoch, so unchanged layers keep
     # their digests and an image update downloads only what changed.
     env:
@@ -58,9 +73,9 @@ jobs:
           go-version-file: upstream/go.mod
           cache-dependency-path: upstream/go.sum
 
-      - name: Apply patches and run the test gate (patch.sh)
+      - name: Apply patches and run the test gate (patch.sh ${{ matrix.tests }})
         working-directory: upstream
-        run: bash ../patch.sh
+        run: bash ../patch.sh ${{ matrix.tests }}
 
       - uses: docker/setup-buildx-action@v4
 
@@ -98,7 +113,7 @@ jobs:
           context: upstream
           platforms: linux/amd64
           push: true
-          tags: ${{ env.IMAGE }}:latest
+          tags: ${{ env.IMAGE }}:${{ matrix.tag }}
           provenance: false
           labels: |
             org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
