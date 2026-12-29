@@ -1,5 +1,5 @@
 diff --git a/internal/gui/settings_keep_test.go b/internal/gui/settings_keep_test.go
-index fa20381a4..b7f09bee4 100644
+index 9f5e0d545..61be8e2e1 100644
 --- a/internal/gui/settings_keep_test.go
 +++ b/internal/gui/settings_keep_test.go
 @@ -184,6 +184,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
@@ -38,10 +38,10 @@ index 6ade9fc0a..6ac4fab1a 100644
  		st.RedactRules = nil
 diff --git a/internal/redact/alias.go b/internal/redact/alias.go
 new file mode 100644
-index 000000000..0aa011f69
+index 000000000..61a946d6d
 --- /dev/null
 +++ b/internal/redact/alias.go
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,182 @@
 +package redact
 +
 +import (
@@ -61,10 +61,13 @@ index 000000000..0aa011f69
 +// MaxAliases bounds the alias table, as MaxRules bounds the rules.
 +const MaxAliases = 128
 +
-+// minAliasLen is how short a stand-in may be: below it a stand-in is in
-+// ordinary text by chance, and putting it back would turn other text
-+// into the word. 0 here: no floor is judged (see CheckAliases).
-+const minAliasLen = 0
++// minAliasLen is how short a stand-in may be, in bytes: shapeTree looks
++// for a stand-in by its first four bytes (gram), which a shorter one
++// cannot give it (and panicked addShape). Four letters is the shortest
++// stand-in there is; CheckAliases refuses a shorter one, and aliasPut
++// sends it as its placeholder (settings.json is hand-written, past the
++// save checks until the next save).
++const minAliasLen = 4
 +
 +// aliasFor is the stand-in o.Aliases gives v, and the word as the user
 +// wrote it (a WordsAnyCase match's own case is the text's, not the
@@ -128,7 +131,8 @@ index 000000000..0aa011f69
 +			return put(kind, v)
 +		}
 +		as, word, ok := o.aliasFor(v)
-+		if !ok || as == "" || strings.EqualFold(as, word) || !standInOK(as) || !aliasWordOK(word) {
++		if !ok || as == "" || strings.EqualFold(as, word) || !standInOK(as) || !aliasWordOK(word) ||
++			len(as) < minAliasLen {
 +			return put(kind, v)
 +		}
 +		mu.Lock()
@@ -138,7 +142,7 @@ index 000000000..0aa011f69
 +			values[as] = word
 +			kinds["TERM"] = true
 +			addShape(as, "TERM") // as shapedWith registers a made-up key, so a stream holds it whole
-+			addKnown(as, word) // a no-op for TERM, as in shaped
++			addKnown(as, word)   // a no-op for TERM, as in shaped
 +		}
 +		touch(as)
 +		mu.Unlock()
@@ -192,8 +196,8 @@ index 000000000..0aa011f69
 +		if word == "" || as == "" {
 +			return nil, fmt.Errorf("a word stand-in names a word and its stand-in, not %q for %q", word, as)
 +		}
-+		if len([]rune(as)) < minAliasLen {
-+			return nil, fmt.Errorf("a word stand-in is at least %d characters, not %q", minAliasLen, as)
++		if len(as) < minAliasLen {
++			return nil, fmt.Errorf("a word stand-in is at least %d bytes, not %q", minAliasLen, as)
 +		}
 +		if !standInOK(as) {
 +			return nil, fmt.Errorf("a word stand-in is a plain token, not %q", as)
@@ -222,10 +226,10 @@ index 000000000..0aa011f69
 +}
 diff --git a/internal/redact/alias_test.go b/internal/redact/alias_test.go
 new file mode 100644
-index 000000000..fed5cd1d6
+index 000000000..ecf70d8fa
 --- /dev/null
 +++ b/internal/redact/alias_test.go
-@@ -0,0 +1,253 @@
+@@ -0,0 +1,389 @@
 +package redact
 +
 +import (
@@ -344,9 +348,20 @@ index 000000000..fed5cd1d6
 +		{"stand-in with a quote", false, map[string]string{"AlphaWordOne": `stand"inalpha`}},
 +		{"stand-in with a backslash", false, map[string]string{"AlphaWordOne": `stand\inalpha`}},
 +		{"one side empty", false, map[string]string{"AlphaWordOne": ""}},
++		{"stand-in shorter than four bytes", false, map[string]string{"AlphaWordOne": "abc"}},
++		{"stand-in one letter short", false, map[string]string{"AlphaWordOne": "ab"}},
++		{"stand-in one Chinese character", false, map[string]string{"AlphaWordOne": "红"}},
 +	} {
 +		if _, err := CheckAliases(words, c.any, c.in); err == nil {
 +			t.Errorf("%s: CheckAliases(%v) ok, want an error", c.name, c.in)
++		}
++	}
++	// Four bytes is the shortest: four letters, or two Chinese characters
++	// (six bytes). A stand-in was refused or panicked on fewer.
++	for _, as := range []string{"abcd", "李红"} {
++		out, err := CheckAliases(words, false, map[string]string{"AlphaWordOne": as})
++		if err != nil || out["AlphaWordOne"] != as {
++			t.Errorf("stand-in %q: CheckAliases = %v, %v; want it kept", as, out, err)
 +		}
 +	}
 +	out, err := CheckAliases(words, false, map[string]string{" AlphaWordOne ": " standinalphaone "})
@@ -479,6 +494,131 @@ index 000000000..fed5cd1d6
 +		t.Fatalf("text:\n got %q\nwant %q\n%s", text.String(), want, rec.Body.String())
 +	}
 +}
++
++// A stand-in of four letters is the shortest: found by a four-byte gram
++// (shapetree.go) wherever it is, at the end of a text and of a stream's
++// delta too, not only with minShape's eight bytes after it.
++func TestAliasFourLetterStandIn(t *testing.T) {
++	word, as := "XerivPalton", "qzxv"
++	o := Options{Words: []string{word}, Aliases: map[string]string{word: as}}
++	if out, _ := Mask("say "+word, o); !strings.Contains(out, as) {
++		t.Fatalf("masked %q, want the stand-in registered first", out)
++	}
++	for _, c := range []struct{ in, want string }{
++		{as, word},
++		{"say " + as, "say " + word},
++		{as + " means the word", word + " means the word"},
++	} {
++		if got := Restore(c.in, false); got != c.want {
++			t.Errorf("Restore(%q) = %q, want %q", c.in, got, c.want)
++		}
++	}
++	body := []byte(`{"content":"hi ` + as + `"}`)
++	var got struct {
++		Content string `json:"content"`
++	}
++	back := RestoreJSON(body)
++	if err := json.Unmarshal(back, &got); err != nil || got.Content != "hi "+word {
++		t.Fatalf("RestoreJSON(%s) = %s (%v), want the word", body, back, err)
++	}
++}
++
++// The same over Claude Code's own stream: Messages events, the stand-in
++// last in a text delta, split between two deltas, and at the end of a
++// tool call's JSON arguments (input_json_delta, escaped for it).
++func TestAliasFourLetterStandInStream(t *testing.T) {
++	word, as := "TovarlQuinn", "mjxk"
++	o := Options{Words: []string{word}, Aliases: map[string]string{word: as}}
++	if out, _ := Mask("call "+word, o); !strings.Contains(out, as) {
++		t.Fatalf("masked %q, want the stand-in registered first", out)
++	}
++	text := func(s string) string {
++		b, _ := json.Marshal(map[string]any{"type": "content_block_delta", "index": 0,
++			"delta": map[string]any{"type": "text_delta", "text": s}})
++		return "event: content_block_delta\ndata: " + string(b) + "\n\n"
++	}
++	input := func(s string) string {
++		b, _ := json.Marshal(map[string]any{"type": "content_block_delta", "index": 1,
++			"delta": map[string]any{"type": "input_json_delta", "partial_json": s}})
++		return "event: content_block_delta\ndata: " + string(b) + "\n\n"
++	}
++	pieces := []string{
++		text("say " + as), // the stand-in last in a delta
++		text(" and " + as[:2]),
++		text(as[2:] + " done"),
++		input(`{"target":"` + as[:2]),
++		input(as[2:] + `"}`),
++	}
++	rec := httptest.NewRecorder()
++	rec.Header().Set("Content-Type", "text/event-stream")
++	w := NewWriter(rec)
++	w.WriteHeader(200)
++	for _, p := range pieces {
++		w.Write([]byte(p))
++	}
++	w.Write([]byte("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"))
++	w.Finish()
++	var gotText, gotJSON strings.Builder
++	for _, ev := range strings.Split(rec.Body.String(), "\n\n") {
++		var d string
++		for _, line := range strings.Split(ev, "\n") {
++			if v, ok := strings.CutPrefix(line, "data: "); ok {
++				d = v
++				break
++			}
++		}
++		if d == "" {
++			continue
++		}
++		var e struct {
++			Delta struct {
++				Text        string `json:"text"`
++				PartialJSON string `json:"partial_json"`
++			} `json:"delta"`
++		}
++		if err := json.Unmarshal([]byte(d), &e); err != nil {
++			t.Fatalf("event %q: %v", d, err)
++		}
++		gotText.WriteString(e.Delta.Text)
++		gotJSON.WriteString(e.Delta.PartialJSON)
++	}
++	if want := "say " + word + " and " + word + " done"; gotText.String() != want {
++		t.Errorf("text:\n got %q\nwant %q", gotText.String(), want)
++	}
++	if strings.Contains(rec.Body.String(), as) {
++		t.Errorf("stand-in left in the stream: %s", rec.Body.String())
++	}
++	var args struct {
++		Target string `json:"target"`
++	}
++	if err := json.Unmarshal([]byte(gotJSON.String()), &args); err != nil || args.Target != word {
++		t.Errorf("tool arguments %q (%v), want the word", gotJSON.String(), err)
++	}
++}
++
++// A stand-in shorter than four bytes is refused by CheckAliases, and a
++// hand-written table with one (past those checks) sends the word as its
++// placeholder: never as the short stand-in, and never panicking in
++// addShape (which reads four bytes of it).
++func TestAliasShortStandInFallsBackToPlaceholder(t *testing.T) {
++	for _, as := range []string{"zkq", "红"} {
++		word := "YorvinCalta"
++		o := Options{Words: []string{word}, Aliases: map[string]string{word: as}}
++		out, n := Mask("say "+word, o)
++		if n != 1 || !strings.Contains(out, "{{TERM_") || strings.Contains(out, as) || strings.Contains(out, word) {
++			t.Fatalf("stand-in %q: masked %q (%d), want the placeholder", as, out, n)
++		}
++		if back := Restore(out, false); back != "say "+word {
++			t.Fatalf("stand-in %q: put back as %q, want the word", as, back)
++		}
++		if _, ok := Value(as); ok {
++			t.Fatalf("stand-in %q was registered", as)
++		}
++		if pv := Preview("say "+word, o); !strings.Contains(pv, "{{TERM_") || strings.Contains(pv, as) {
++			t.Fatalf("stand-in %q: preview %q, want the placeholder", as, pv)
++		}
++	}
++}
 diff --git a/internal/redact/cleanmemo_test.go b/internal/redact/cleanmemo_test.go
 index 40196899f..6836f0ca9 100644
 --- a/internal/redact/cleanmemo_test.go
@@ -496,7 +636,7 @@ index 40196899f..6836f0ca9 100644
  		}
  		if changes[f.Name] == nil {
 diff --git a/internal/redact/redact.go b/internal/redact/redact.go
-index 8b427e8c3..bbae67ce1 100644
+index 516cbc517..39e0e2ac8 100644
 --- a/internal/redact/redact.go
 +++ b/internal/redact/redact.go
 @@ -70,7 +70,11 @@ type Options struct {
@@ -529,15 +669,32 @@ index 8b427e8c3..bbae67ce1 100644
  	tagOrShape := put
  	put = func(kind, v string) string {
 +		if kind == "TERM" {
-+			if as, _, ok := o.aliasFor(v); ok && standInOK(as) && aliasWordOK(v) {
++			if as, _, ok := o.aliasFor(v); ok && len(as) >= minAliasLen && standInOK(as) && aliasWordOK(v) {
 +				return as // the stand-in it would go as; nothing is remembered
 +			}
 +		}
  		if kind == "USERNAME" {
  			return standInOf(v) // a user name's made-up name (shape.go)
  		}
+diff --git a/internal/redact/shapetree.go b/internal/redact/shapetree.go
+index bc515df7a..bcd823739 100644
+--- a/internal/redact/shapetree.go
++++ b/internal/redact/shapetree.go
+@@ -72,7 +72,11 @@ func (t *shapeTree) in(s string, first bool) []shapeAt {
+ 	var out []shapeAt
+ 	var may []knownValue
+ 	n := 0
+-	for i := 0; i+minShape <= len(s); i++ {
++	// a stand-in is looked up by the four bytes gram reads, not by
++	// minShape: an alias's stand-in may be as short as four letters
++	// (alias.go), and one of them at the end of a text was left as it
++	// came
++	for i := 0; i+4 <= len(s); i++ {
+ 		if g := gram(s, i); t.bits[g/64]&(1<<(g%64)) == 0 {
+ 			continue
+ 		}
 diff --git a/internal/settings/settings.go b/internal/settings/settings.go
-index eb5de03f3..21b494158 100644
+index 298bd7dd7..568725a5a 100644
 --- a/internal/settings/settings.go
 +++ b/internal/settings/settings.go
 @@ -434,8 +434,14 @@ type Settings struct {
@@ -557,7 +714,7 @@ index eb5de03f3..21b494158 100644
  	// RedactImagesOff sends the images a request carries as written:
  	// on, the default, the text masking finds in each is covered on this
  	// computer (internal/imgmask; rigentei on X). RedactImagesStrict holds
-@@ -4300,6 +4306,11 @@ func saveOwn(s Settings, recording, reads bool) error {
+@@ -4345,6 +4351,11 @@ func saveOwn(s Settings, recording, reads bool) error {
  		return err
  	}
  	s.RedactRules = rules
@@ -570,7 +727,7 @@ index eb5de03f3..21b494158 100644
  		return err
  	}
 diff --git a/internal/settingsapi/settingsapi.go b/internal/settingsapi/settingsapi.go
-index 65d6095bd..006def1e1 100644
+index 422a8f7fe..bc5439c92 100644
 --- a/internal/settingsapi/settingsapi.go
 +++ b/internal/settingsapi/settingsapi.go
 @@ -253,6 +253,12 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
