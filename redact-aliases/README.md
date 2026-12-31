@@ -6,6 +6,14 @@ A stand-in is at least four bytes (four letters, or two Chinese characters at si
 
 Fail-closed throughout: a stand-in shorter than four bytes, one another value already goes as, one that isn't a plain token, or a word holding a quote/backslash/control character (which Restore would put back raw into tool-call JSON) sends the word as its placeholder, never as written.
 
+## Rules with Secrets off (shape-only)
+
+With `redactShape` on and `redact` off, the user's own rules (`redactRules`) run as alias rules: what their patterns match goes to the vendor as a made-up key of its form (the existing `shapeOf`/`shaped` path) and comes back as written. This lets every key be masked through the rules alone with the official `redact` and `redactPersonal` switches off. The setting is not assumed: without `Shape`, or with `Secrets` on, the rules behave as upstream does.
+
+The rules are expected to match shapeable values only (`shapeOf` takes them): the editor that writes them refuses what it can't vouch for, so `Mask` needs no alias-only fallback path — a value `shapeOf` somehow can't take goes as the placeholder `shapedWith` gives, upstream's own behavior.
+
+`WantedIn`/`Live` and the masking options' early exits count these rules; the rule memo header (`keystate.go`, `rulememo.go`) counts `Rules` whenever set, not only with `Secrets`. `Hit.By` stays `"yours"`.
+
 Configured by hand in `settings.json` as `"redactAliases": {"<word>": "<stand-in>"}` — no GUI row, not in `settingsapi.Keys` (the CLI parity guard wants every Key page-sent, as with `RedactRules`), retained by `Merge` like `RedactRules`; `saveOwn` checks the table (`CheckAliases`), except a stand-in whose word was taken out of `RedactWords` on the page: kept but dormant, so deleting a word there never blocks the save.
 
-Touched upstream files: `internal/redact/redact.go` (+ new `alias.go`, `alias_test.go`), `internal/redact/shapetree.go` (the scan's four-byte start), settings field and its save check, the masking options (`internal/masking/masking.go`, `set.go`), `settingsapi.go`, the GUI keep test, and one line of the clean memo's test (its every-option guard exempts `Aliases`, which changes how a found word goes out, not whether one is found) — see `diff.patch` for the exact list.
+Touched upstream files: `internal/redact/redact.go` (+ new `alias.go`, `alias_test.go`), `internal/redact/shapetree.go` (the scan's four-byte start), `internal/redact/keystate.go` and `internal/redact/rulememo.go` (the rule memo header counts `Rules` whenever set, not only with `Secrets`), settings field and its save check, the masking options and early exits (`internal/masking/masking.go`, `set.go`, + new `aliasrules_test.go`), `settingsapi.go`, the GUI keep test, and one line of the clean memo's test (its every-option guard exempts `Aliases`, which changes how a found word goes out, not whether one is found) — see `diff.patch` for the exact list.

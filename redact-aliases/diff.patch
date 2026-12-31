@@ -1,5 +1,5 @@
 diff --git a/internal/gui/settings_keep_test.go b/internal/gui/settings_keep_test.go
-index 9f5e0d545..61be8e2e1 100644
+index b121dfae6..c7e93868d 100644
 --- a/internal/gui/settings_keep_test.go
 +++ b/internal/gui/settings_keep_test.go
 @@ -184,6 +184,8 @@ func TestSettingsSaveKeepsWhatItDoesNotSend(t *testing.T) {
@@ -11,10 +11,81 @@ index 9f5e0d545..61be8e2e1 100644
  		RedactActions:           map[string]string{"API_KEY": "block", "EMAIL": "warn"},
  		RedactAllow:             []string{"team@kelvarn.io"},
  		LAN:                     true,
+diff --git a/internal/masking/aliasrules_test.go b/internal/masking/aliasrules_test.go
+new file mode 100644
+index 000000000..5f1369ecb
+--- /dev/null
++++ b/internal/masking/aliasrules_test.go
+@@ -0,0 +1,47 @@
++package masking
++
++import (
++	"path/filepath"
++	"strings"
++	"testing"
++
++	"github.com/yetone/magpie/internal/redact"
++	"github.com/yetone/magpie/internal/settings"
++)
++
++// Local addition (cli-tools/magpie): the user's own rules mask the keys
++// they match as made-up keys of their form when Shape is on and Secrets
++// and Personal are off, and nothing becomes a placeholder.
++func TestAliasRulesAloneMask(t *testing.T) {
++	home := t.TempDir()
++	t.Setenv("HOME", home)
++	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
++	key := "zpk-" + "1234567890abcdef12345678"
++	st := settings.Settings{
++		RedactShape: true, RedactModelOff: true,
++		RedactRules: []redact.Rule{{Kind: "ZHIPU_KEY", Regex: `zpk-[a-z0-9]{24}`}},
++	}
++	if err := settings.Save(st); err != nil {
++		t.Fatal(err)
++	}
++	if !Wanted(st) || Fingerprint(st) == "" {
++		t.Fatal("alias rules alone are not masked")
++	}
++	off := st
++	off.MaskingOff = true
++	if Wanted(off) {
++		t.Error("masking off is wanted")
++	}
++	if live := Live(off); len(live.RedactRules) != 0 {
++		t.Errorf("masking off keeps %d rules", len(live.RedactRules))
++	}
++	body := []byte(`{"messages":[{"role":"user","content":"export ZHIPU_KEY=` + key + ` end"}]}`)
++	out, n := (Masker{}).JSON(body)
++	s := string(out)
++	if n != 1 || strings.Contains(s, key) || strings.Contains(s, "{{") || !strings.Contains(s, "ZHIPU_KEY=zpk-") {
++		t.Fatalf("masked %d as %s, want a made-up zpk- key and no placeholder", n, s)
++	}
++	if back := string(redact.RestoreJSON(out)); back != string(body) {
++		t.Fatalf("put back as %s, want %s", back, body)
++	}
++}
 diff --git a/internal/masking/masking.go b/internal/masking/masking.go
-index 362187243..cb92cf201 100644
+index ad929cee1..9bf0b1c76 100644
 --- a/internal/masking/masking.go
 +++ b/internal/masking/masking.go
+@@ -35,7 +35,7 @@ func Wanted(st settings.Settings) bool { return WantedIn(&st) }
+ // WantedIn is Wanted of settings read in place (settings.Ref), st as Live
+ // has it: each request asks a few times over.
+ func WantedIn(st *settings.Settings) bool {
+-	return !st.MaskingOff && (st.Redact || st.RedactPersonal || len(st.RedactWords) > 0)
++	return !st.MaskingOff && (st.Redact || st.RedactPersonal || len(st.RedactWords) > 0 || st.RedactShape && len(st.RedactRules) > 0)
+ }
+ 
+ // Live is st as masking reads it: with masking turned off as a whole
+@@ -46,7 +46,7 @@ func WantedIn(st *settings.Settings) bool {
+ // the plugins' rule packs, images, tool arguments) and Fingerprint.
+ func Live(st settings.Settings) settings.Settings {
+ 	if st.MaskingOff {
+-		st.Redact, st.RedactPersonal, st.RedactWords = false, false, nil
++		st.Redact, st.RedactPersonal, st.RedactWords, st.RedactRules = false, false, nil, nil
+ 	}
+ 	return st
+ }
 @@ -122,7 +122,7 @@ func optionsCtx(ctx context.Context) redact.Options {
  // optionsOf is the masking st asks for, with the model's wait ending with
  // ctx, for the route ctx has.
@@ -24,6 +95,33 @@ index 362187243..cb92cf201 100644
  		Actions: st.RedactActions, Allow: st.RedactAllow, Shape: st.RedactShape}
  	o.Route, _ = ctx.Value(routeKey{}).(string)
  	o.Unread = new(atomic.Bool)
+@@ -505,7 +505,7 @@ func busy(st pii.Status) string {
+ 
+ func (Masker) JSON(body []byte) ([]byte, int) {
+ 	o := options()
+-	if !o.Secrets && !o.Personal && len(o.Words) == 0 {
++	if !o.Secrets && !o.Personal && len(o.Words) == 0 && !(o.Shape && len(o.Rules) > 0) {
+ 		return body, 0
+ 	}
+ 	var hits []gwmw.Hit
+@@ -530,7 +530,7 @@ func (m Masker) JSONHits(body []byte) ([]byte, []gwmw.Hit) {
+ // (gwmw.ContextTeller).
+ func (Masker) JSONHitsContext(ctx context.Context, body []byte) ([]byte, []gwmw.Hit) {
+ 	o := optionsCtx(ctx)
+-	if !o.Secrets && !o.Personal && len(o.Words) == 0 {
++	if !o.Secrets && !o.Personal && len(o.Words) == 0 && !(o.Shape && len(o.Rules) > 0) {
+ 		return body, nil
+ 	}
+ 	var hits []gwmw.Hit
+@@ -663,7 +663,7 @@ func told(hits *[]gwmw.Hit) func(redact.Hit) {
+ // user can try it first.
+ func Preview(s string) (out string, hits []gwmw.Hit, off bool) {
+ 	o := options()
+-	if !o.Secrets && !o.Personal && len(o.Words) == 0 {
++	if !o.Secrets && !o.Personal && len(o.Words) == 0 && !(o.Shape && len(o.Rules) > 0) {
+ 		o.Secrets, o.Personal, off = true, true, true
+ 	}
+ 	if o.Personal && len(o.ExtraModels) == 0 {
 diff --git a/internal/masking/set.go b/internal/masking/set.go
 index 6ade9fc0a..6ac4fab1a 100644
 --- a/internal/masking/set.go
@@ -226,10 +324,10 @@ index 000000000..61a946d6d
 +}
 diff --git a/internal/redact/alias_test.go b/internal/redact/alias_test.go
 new file mode 100644
-index 000000000..ecf70d8fa
+index 000000000..270936739
 --- /dev/null
 +++ b/internal/redact/alias_test.go
-@@ -0,0 +1,389 @@
+@@ -0,0 +1,421 @@
 +package redact
 +
 +import (
@@ -619,6 +717,38 @@ index 000000000..ecf70d8fa
 +		}
 +	}
 +}
++
++// With Secrets off and Shape on, the user's own rules run as alias rules:
++// what they find goes as a made-up key of its form and comes back as
++// written. Local addition (cli-tools/magpie).
++func TestAliasRuleShapesKey(t *testing.T) {
++	key, rule := "zpk-"+"1234567890abcdef12345678", `zpk-[a-z0-9]{24}`
++	var hits []Hit
++	o := Options{Shape: true, Rules: []Rule{{Kind: "ZHIPU_KEY", Regex: rule}},
++		Seen: func(h Hit) { hits = append(hits, h) }}
++	in := "export ZHIPU_KEY=" + key + " end"
++	out, n := Mask(in, o)
++	if n != 1 || strings.Contains(out, key) || strings.Contains(out, "{{") || !strings.Contains(out, "ZHIPU_KEY=zpk-") {
++		t.Fatalf("masked %q (%d), want a made-up zpk- key", out, n)
++	}
++	if back := Restore(out, false); back != in {
++		t.Fatalf("put back as %q, want %q", back, in)
++	}
++	if len(hits) != 1 || hits[0].Kind != "ZHIPU_KEY" {
++		t.Fatalf("hits %v, want one of kind ZHIPU_KEY", hits)
++	}
++}
++
++// Secrets on keeps the user's rules as they were: a placeholder without
++// Shape, a made-up key with it, and magpie's own rules too.
++func TestAliasRuleSecretsOnUnchanged(t *testing.T) {
++	ant := "sk-ant-api03-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"
++	key := "zpk-" + "1234567890abcdef12345678"
++	out, n := Mask("a "+key+" b "+ant, Options{Secrets: true, Rules: []Rule{{Kind: "ZHIPU_KEY", Regex: `zpk-[a-z0-9]{24}`}}})
++	if n != 2 || strings.Contains(out, key) || strings.Contains(out, ant) || !strings.Contains(out, "{{ZHIPU_KEY_") || !strings.Contains(out, "{{API_KEY_") {
++		t.Fatalf("masked %q (%d), want placeholders", out, n)
++	}
++}
 diff --git a/internal/redact/cleanmemo_test.go b/internal/redact/cleanmemo_test.go
 index 40196899f..6836f0ca9 100644
 --- a/internal/redact/cleanmemo_test.go
@@ -635,8 +765,21 @@ index 40196899f..6836f0ca9 100644
  			continue
  		}
  		if changes[f.Name] == nil {
+diff --git a/internal/redact/keystate.go b/internal/redact/keystate.go
+index 0109450d9..4769e465d 100644
+--- a/internal/redact/keystate.go
++++ b/internal/redact/keystate.go
+@@ -214,7 +214,7 @@ func (k *textKeys) rules(s string, o *Options) ruleKey {
+ 		k.day = dateClock().Format("2006-01-02")
+ 	}
+ 	of := header{what: ruleHeader, secrets: o.Secrets, personal: o.Personal, day: k.day, kinds: mapAt(o.Kinds)}
+-	if o.Secrets {
++	if len(o.Rules) > 0 {
+ 		of.rules, of.nRules = unsafe.SliceData(o.Rules), len(o.Rules)
+ 	}
+ 	k.start(of, false, func(b []byte) []byte { return appendRuleHeader(b, k.day, o) })
 diff --git a/internal/redact/redact.go b/internal/redact/redact.go
-index 516cbc517..39e0e2ac8 100644
+index 1884cd86e..9e813a372 100644
 --- a/internal/redact/redact.go
 +++ b/internal/redact/redact.go
 @@ -70,7 +70,11 @@ type Options struct {
@@ -652,7 +795,7 @@ index 516cbc517..39e0e2ac8 100644
  	// Kinds turns each of the Categories of personal data on or off by its
  	// id, where the user chose; one not in it is as its Category.On says.
  	// None of them is masked while Personal is off.
-@@ -1162,9 +1166,9 @@ func makeRoom() {
+@@ -1167,9 +1171,9 @@ func makeRoom() {
  // its form (Shape).
  func (o Options) put() func(kind, v string) string {
  	if o.Shape {
@@ -664,7 +807,7 @@ index 516cbc517..39e0e2ac8 100644
  }
  
  // ---- masking --------------------------------------------------------------------
-@@ -1528,6 +1532,11 @@ func (o Options) previewPut() func(kind, v string) string {
+@@ -1533,6 +1537,11 @@ func (o Options) previewPut() func(kind, v string) string {
  	}
  	tagOrShape := put
  	put = func(kind, v string) string {
@@ -676,6 +819,37 @@ index 516cbc517..39e0e2ac8 100644
  		if kind == "USERNAME" {
  			return standInOf(v) // a user name's made-up name (shape.go)
  		}
+@@ -1694,7 +1703,7 @@ func ruleSpans(s string, o Options) []span {
+ 		ruleRuns.Add(1)
+ 		var found []span
+ 		all := rules
+-		if o.Secrets && len(o.Rules) > 0 {
++		if len(o.Rules) > 0 && (o.Secrets || o.Shape) {
+ 			// the user's first: where one of theirs and one of magpie's find
+ 			// the same value, it goes by the name they gave it
+ 			all = append(customRules(o.Rules), rules...)
+@@ -1706,7 +1715,7 @@ func ruleSpans(s string, o Options) []span {
+ 		// the same place in them, an email, goes
+ 		var split []span
+ 		for _, r := range all {
+-			if !o.covers(r.cat) {
++			if !o.covers(r.cat) && !(r.yours && o.Shape) {
+ 				continue
+ 			}
+ 			if len(r.markers) > 0 && !words.any(r.markers) {
+diff --git a/internal/redact/rulememo.go b/internal/redact/rulememo.go
+index 6e0593065..39db1697a 100644
+--- a/internal/redact/rulememo.go
++++ b/internal/redact/rulememo.go
+@@ -113,7 +113,7 @@ func appendRuleHeader(b []byte, day string, o *Options) []byte {
+ 		b = append(b, ',')
+ 	}
+ 	b = append(b, 0)
+-	if o.Secrets {
++	if len(o.Rules) > 0 {
+ 		for _, r := range o.Rules {
+ 			b = strconv.AppendQuote(b, r.Kind)
+ 			b = append(b, ':')
 diff --git a/internal/redact/shapetree.go b/internal/redact/shapetree.go
 index bc515df7a..bcd823739 100644
 --- a/internal/redact/shapetree.go
@@ -694,7 +868,7 @@ index bc515df7a..bcd823739 100644
  			continue
  		}
 diff --git a/internal/settings/settings.go b/internal/settings/settings.go
-index 298bd7dd7..568725a5a 100644
+index e1f151b2f..028a95922 100644
 --- a/internal/settings/settings.go
 +++ b/internal/settings/settings.go
 @@ -434,8 +434,14 @@ type Settings struct {
@@ -714,7 +888,7 @@ index 298bd7dd7..568725a5a 100644
  	// RedactImagesOff sends the images a request carries as written:
  	// on, the default, the text masking finds in each is covered on this
  	// computer (internal/imgmask; rigentei on X). RedactImagesStrict holds
-@@ -4345,6 +4351,11 @@ func saveOwn(s Settings, recording, reads bool) error {
+@@ -4374,6 +4380,11 @@ func saveOwn(s Settings, recording, reads bool) error {
  		return err
  	}
  	s.RedactRules = rules
@@ -727,7 +901,7 @@ index 298bd7dd7..568725a5a 100644
  		return err
  	}
 diff --git a/internal/settingsapi/settingsapi.go b/internal/settingsapi/settingsapi.go
-index 422a8f7fe..bc5439c92 100644
+index 3d96ce37b..aa48e35cb 100644
 --- a/internal/settingsapi/settingsapi.go
 +++ b/internal/settingsapi/settingsapi.go
 @@ -253,6 +253,12 @@ func Merge(body []byte, cur settings.Settings, web bool) (settings.Settings, err
